@@ -1,15 +1,11 @@
-// Hybrid Procedural Web Audio Ambient Synthesizer & SoundCloud Controller
-// Supports SoundCloud external streams + Procedural DSP with real-time level analytics.
+// Hybrid Procedural Web Audio Ambient Synthesizer & Local File Player
+// Local m4a tracks via HTMLAudioElement + MediaElementSource, plus procedural DSP.
 
-type ScWidget = {
-  bind: (event: string, listener: (data?: { currentPosition?: number }) => void) => void;
-  play: () => void;
-  pause: () => void;
-  seekTo: (ms: number) => void;
-  load: (
-    url: string,
-    options?: { auto_play?: boolean; callback?: () => void }
-  ) => void;
+const LOCAL_TRACKS: Record<number, { src: string; startTimeMs?: number }> = {
+  0: { src: '/audio/interstellar-main-theme.m4a' },
+  1: { src: '/audio/stay.m4a' },
+  2: { src: '/audio/odysseus.m4a' },
+  3: { src: '/audio/the-way.m4a' },
 };
 
 class AmbientSoundEngine {
@@ -23,166 +19,10 @@ class AmbientSoundEngine {
   private freqBuffer = new Uint8Array(32);
   private singularityOsc: OscillatorNode | null = null;
   private singularityGain: GainNode | null = null;
-  private scWidget: ScWidget | null = null;
-  private scIframe: HTMLIFrameElement | null = null;
-  private scReady = false;
-  private scApiPromise: Promise<void> | null = null;
-  private pendingSeekMs: number = 110000;
-  private seekAttempts = 0;
-
-  /** Start fetching the SoundCloud Widget API as early as possible (gateway / first paint). */
-  public preloadApi(): Promise<void> {
-    if (typeof window === 'undefined') return Promise.resolve();
-    if ((window as unknown as { SC?: { Widget?: unknown } }).SC?.Widget) {
-      return Promise.resolve();
-    }
-    if (this.scApiPromise) return this.scApiPromise;
-
-    this.scApiPromise = new Promise<void>((resolve) => {
-      const existing = document.getElementById('sc-widget-api') as HTMLScriptElement | null;
-      if (existing) {
-        if ((window as unknown as { SC?: { Widget?: unknown } }).SC?.Widget) {
-          resolve();
-          return;
-        }
-        existing.addEventListener('load', () => resolve(), { once: true });
-        existing.addEventListener('error', () => resolve(), { once: true });
-        return;
-      }
-      const script = document.createElement('script');
-      script.id = 'sc-widget-api';
-      script.src = 'https://w.soundcloud.com/player/api.js';
-      script.async = true;
-      script.onload = () => resolve();
-      script.onerror = () => resolve();
-      document.head.appendChild(script);
-    });
-
-    return this.scApiPromise;
-  }
-
-  public registerSoundCloudWidget(
-    iframe: HTMLIFrameElement | null,
-    options?: { force?: boolean }
-  ) {
-    if (!iframe || typeof window === 'undefined') return;
-    if (this.scIframe === iframe && this.scWidget && !options?.force) return;
-
-    this.scIframe = iframe;
-    this.scReady = false;
-    this.scWidget = null;
-    this.seekAttempts = 0;
-
-    const attach = () => {
-      if (this.scIframe !== iframe) return;
-      const SC = (window as unknown as { SC?: { Widget?: (el: HTMLElement) => ScWidget } }).SC;
-      if (!SC?.Widget) return;
-
-      try {
-        const widget = SC.Widget(iframe);
-        this.scWidget = widget;
-
-        widget.bind('ready', () => {
-          if (this.scIframe !== iframe) return;
-          this.scReady = true;
-          this.seekAttempts = 0;
-          this.applyPendingSeek();
-          if (this.isPlaying && (this.currentTrack === 0 || this.currentTrack === 1)) {
-            try {
-              widget.play();
-            } catch {
-              // ignore
-            }
-          }
-        });
-
-        widget.bind('play', () => {
-          this.applyPendingSeek();
-        });
-
-        widget.bind('playProgress', (data?: { currentPosition?: number }) => {
-          if (this.pendingSeekMs <= 0 || this.seekAttempts > 8) {
-            if (this.seekAttempts > 8) this.pendingSeekMs = 0;
-            return;
-          }
-          const pos = data?.currentPosition ?? 0;
-          if (pos < this.pendingSeekMs - 2000) {
-            this.seekAttempts += 1;
-            this.applyPendingSeek();
-          } else {
-            this.pendingSeekMs = 0;
-          }
-        });
-      } catch {
-        // ignore widget init error
-      }
-    };
-
-    void this.preloadApi().then(attach);
-  }
-
-  private applyPendingSeek() {
-    if (!this.scWidget || this.pendingSeekMs <= 0) return;
-    try {
-      this.scWidget.seekTo(this.pendingSeekMs);
-    } catch {
-      // ignore
-    }
-  }
-
-  public playSoundCloud(seekMs?: number) {
-    if (seekMs !== undefined) {
-      this.pendingSeekMs = seekMs;
-      this.seekAttempts = 0;
-    }
-    if (!this.scWidget || !this.scReady) {
-      // Widget still warming — ready handler will play once SC is available.
-      return;
-    }
-    try {
-      this.applyPendingSeek();
-      this.scWidget.play();
-    } catch {
-      // ignore
-    }
-  }
-
-  public loadSoundCloudTrack(url: string, seekMs?: number) {
-    if (seekMs !== undefined) {
-      this.pendingSeekMs = seekMs;
-      this.seekAttempts = 0;
-    }
-    if (!this.scWidget) return;
-    try {
-      this.scReady = false;
-      this.scWidget.load(url, {
-        auto_play: this.isPlaying,
-        callback: () => {
-          this.scReady = true;
-          this.applyPendingSeek();
-          if (this.pendingSeekMs > 0 && this.seekAttempts === 0) {
-            // Leave pendingSeekMs for playProgress to confirm position, but avoid endless seeks.
-          }
-        },
-      });
-    } catch {
-      // ignore
-    }
-  }
-
-  public isSoundCloudReady(): boolean {
-    return this.scReady;
-  }
-
-  public pauseSoundCloud() {
-    if (this.scWidget) {
-      try {
-        this.scWidget.pause();
-      } catch {
-        // ignore
-      }
-    }
-  }
+  private mediaEl: HTMLAudioElement | null = null;
+  private mediaSource: MediaElementAudioSourceNode | null = null;
+  private mediaGain: GainNode | null = null;
+  private loadedSrc: string | null = null;
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -205,6 +45,86 @@ class AmbientSoundEngine {
     return this.ctx;
   }
 
+  private ensureMediaElement(ctx: AudioContext): HTMLAudioElement | null {
+    if (!this.masterGain) return null;
+    if (!this.mediaEl) {
+      const el = new Audio();
+      el.loop = true;
+      el.preload = 'auto';
+      el.crossOrigin = 'anonymous';
+      this.mediaEl = el;
+      this.mediaSource = ctx.createMediaElementSource(el);
+      this.mediaGain = ctx.createGain();
+      this.mediaGain.gain.value = 0.62;
+      this.mediaSource.connect(this.mediaGain);
+      this.mediaGain.connect(this.masterGain);
+    }
+    return this.mediaEl;
+  }
+
+  private pauseLocalMedia() {
+    if (!this.mediaEl) return;
+    try {
+      this.mediaEl.pause();
+    } catch {
+      // ignore
+    }
+  }
+
+  private async playLocalTrack(src: string, seekMs = 0) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+
+    const el = this.ensureMediaElement(ctx);
+    if (!el) return;
+
+    const seekSec = Math.max(0, seekMs / 1000);
+    const needsLoad = this.loadedSrc !== src;
+
+    try {
+      el.pause();
+    } catch {
+      // ignore
+    }
+
+    if (needsLoad) {
+      el.src = src;
+      this.loadedSrc = src;
+      el.load();
+    }
+
+    const applySeekAndPlay = async () => {
+      try {
+        if (Number.isFinite(el.duration) && el.duration > 0) {
+          el.currentTime = Math.min(seekSec, Math.max(0, el.duration - 0.05));
+        } else {
+          el.currentTime = seekSec;
+        }
+      } catch {
+        // Some browsers reject seek before metadata; play anyway.
+      }
+      try {
+        await el.play();
+      } catch {
+        // Autoplay may be blocked until a gesture; unlock handlers cover resume.
+      }
+    };
+
+    if (needsLoad && el.readyState < 2) {
+      await new Promise<void>((resolve) => {
+        const onReady = () => {
+          el.removeEventListener('canplay', onReady);
+          resolve();
+        };
+        el.addEventListener('canplay', onReady, { once: true });
+        // Fallback if canplay already fired or stalls
+        window.setTimeout(resolve, 2500);
+      });
+    }
+
+    await applySeekAndPlay();
+  }
+
   private clearActiveTrack() {
     this.activeIntervals.forEach((id) => window.clearInterval(id));
     this.activeIntervals = [];
@@ -225,32 +145,20 @@ class AmbientSoundEngine {
     this.currentTrack = trackIndex;
     this.isPlaying = true;
 
-    if (trackIndex === 0) {
-      // Track 0: SoundCloud (Hans Zimmer — Tick-Tock, starts at 1:50 = 110,000ms)
+    const local = LOCAL_TRACKS[trackIndex];
+    if (local) {
       this.clearActiveTrack();
-      if (this.masterGain && this.ctx) {
-        const now = this.ctx.currentTime;
-        this.masterGain.gain.cancelScheduledValues(now);
-        this.masterGain.gain.setTargetAtTime(0.0001, now, 0.05);
-      }
-      this.playSoundCloud(seekMs ?? 110000);
+      const ctx = this.ensureContext();
+      if (!ctx || !this.masterGain) return;
+      const now = ctx.currentTime;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setTargetAtTime(0.38, now, 0.45);
+      void this.playLocalTrack(local.src, seekMs ?? local.startTimeMs ?? 0);
       return;
     }
 
-    if (trackIndex === 1) {
-      // Track 1: SoundCloud (Hans Zimmer — Day One, starts at 0ms)
-      this.clearActiveTrack();
-      if (this.masterGain && this.ctx) {
-        const now = this.ctx.currentTime;
-        this.masterGain.gain.cancelScheduledValues(now);
-        this.masterGain.gain.setTargetAtTime(0.0001, now, 0.05);
-      }
-      this.playSoundCloud(seekMs ?? 0);
-      return;
-    }
-
-    // Track 2: Procedural Web Audio (Interstellar)
-    this.pauseSoundCloud();
+    // Procedural Web Audio (Drift / Interstellar synth)
+    this.pauseLocalMedia();
 
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
@@ -271,7 +179,7 @@ class AmbientSoundEngine {
 
   public stop() {
     this.isPlaying = false;
-    this.pauseSoundCloud();
+    this.pauseLocalMedia();
     if (!this.ctx || !this.masterGain) {
       return;
     }
@@ -306,6 +214,36 @@ class AmbientSoundEngine {
     return { isPlaying: this.isPlaying, currentTrack: this.currentTrack };
   }
 
+  public isLocalTrack(trackIndex = this.currentTrack): boolean {
+    return Boolean(LOCAL_TRACKS[trackIndex]);
+  }
+
+  /** Playback position for local files; synth returns elapsed since start as soft progress. */
+  public getPlayback(): { currentMs: number; durationMs: number; seekable: boolean } {
+    if (LOCAL_TRACKS[this.currentTrack] && this.mediaEl) {
+      const durationSec = Number.isFinite(this.mediaEl.duration) ? this.mediaEl.duration : 0;
+      const currentSec = Number.isFinite(this.mediaEl.currentTime) ? this.mediaEl.currentTime : 0;
+      return {
+        currentMs: Math.max(0, currentSec * 1000),
+        durationMs: Math.max(0, durationSec * 1000),
+        seekable: durationSec > 0 && Number.isFinite(durationSec),
+      };
+    }
+    return { currentMs: 0, durationMs: 0, seekable: false };
+  }
+
+  public seek(ms: number) {
+    if (!LOCAL_TRACKS[this.currentTrack] || !this.mediaEl) return;
+    const el = this.mediaEl;
+    if (!Number.isFinite(el.duration) || el.duration <= 0) return;
+    const next = Math.max(0, Math.min(el.duration - 0.05, ms / 1000));
+    try {
+      el.currentTime = next;
+    } catch {
+      // ignore
+    }
+  }
+
   public isContextRunning(): boolean {
     return this.ctx?.state === 'running';
   }
@@ -314,22 +252,16 @@ class AmbientSoundEngine {
     if (this.ctx && this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }
+    if (this.isPlaying && this.mediaEl && LOCAL_TRACKS[this.currentTrack] && this.mediaEl.paused) {
+      void this.mediaEl.play().catch(() => {
+        // ignore
+      });
+    }
   }
 
   public getLevels(bars = 12): number[] {
     if (!this.isPlaying) {
       return Array.from({ length: bars }, () => 0.08);
-    }
-
-    if (this.currentTrack === 0 || this.currentTrack === 1) {
-      // Procedural animated equalizer levels for SoundCloud playback
-      const t = typeof performance !== 'undefined' ? performance.now() * 0.0035 : 0;
-      const out: number[] = [];
-      for (let i = 0; i < bars; i++) {
-        const wave = 0.22 + 0.65 * Math.abs(Math.sin(t * (1.2 + i * 0.18) + i * 0.45));
-        out.push(Math.max(0.12, Math.min(0.95, wave)));
-      }
-      return out;
     }
 
     if (!this.analyser) {

@@ -180,8 +180,8 @@ export interface LocalizedContent {
       title: string;
       mood: string;
       duration: string;
-      type?: 'synth' | 'soundcloud';
-      soundcloudUrl?: string;
+      type?: 'synth' | 'local';
+      src?: string;
       startTimeMs?: number;
     }>;
     hobbiesHeading: string;
@@ -584,28 +584,42 @@ export const CONTENT: Record<Locale, LocalizedContent> = {
     afterhours: {
       kicker: '۰۹ پس از کار',
       heading: 'وقتی ترمینال را می‌بندم.',
-      playerTitle: 'پلیر صوتی و امبینت (SoundCloud & Web Audio)',
+      playerTitle: 'پلیر صوتی و امبینت (لوکال و Web Audio)',
       tracks: [
         {
           id: 0,
-          title: 'Tick-Tock — Hans Zimmer',
-          mood: 'موسیقی متن اصلی میان‌ستاره‌ای · شروع از ۱:۵۰ (اوج ارگ و ثانیه‌شمار)',
-          duration: '۰۸:۱۸ (۱:۵۰+)',
-          type: 'soundcloud',
-          startTimeMs: 110000,
-          soundcloudUrl: 'https://w.soundcloud.com/player/?url=https%3A//api.soundcloud.com/tracks/soundcloud%253Atracks%253A1420290673%23t%3D1%3A50&color=%235b5bf0&auto_play=false&hide_related=true&show_comments=false&show_user=true&show_reposts=false&show_teaser=false',
+          title: 'Interstellar Main Theme — Hans Zimmer',
+          mood: 'تم اصلی میان‌ستاره‌ای · نسخهٔ گسترش‌یافته',
+          duration: '۱۲:۵۵',
+          type: 'local',
+          src: '/audio/interstellar-main-theme.m4a',
         },
         {
           id: 1,
-          title: 'Day One — Hans Zimmer',
-          mood: 'موسیقی متن اصلی فیلم میان‌ستاره‌ای · پیانو و تم کیهانی',
-          duration: '۰۳:۱۹',
-          type: 'soundcloud',
-          startTimeMs: 0,
-          soundcloudUrl: 'https://w.soundcloud.com/player/?url=https%3A//api.soundcloud.com/tracks/soundcloud%253Atracks%253A306470963&color=%235b5bf0&auto_play=false&hide_related=true&show_comments=false&show_user=true&show_reposts=false&show_teaser=false',
+          title: 'S.T.A.Y — Hans Zimmer',
+          mood: 'تم ماندن · اوج عاطفی و کیهانی',
+          duration: '۰۵:۰۰',
+          type: 'local',
+          src: '/audio/stay.m4a',
         },
         {
           id: 2,
+          title: 'Odysseus — Ludwig Göransson',
+          mood: 'تم حماسی کوتاه · پالس و تنش',
+          duration: '۰۰:۳۰',
+          type: 'local',
+          src: '/audio/odysseus.m4a',
+        },
+        {
+          id: 3,
+          title: 'The Way — Zack Hemsey',
+          mood: 'اینسترومنتال دراماتیک · مسیر و عزم',
+          duration: '۰۷:۰۵',
+          type: 'local',
+          src: '/audio/the-way.m4a',
+        },
+        {
+          id: 4,
           title: 'Drift — میان‌ستاره‌ای (Web Audio)',
           mood: 'ارگ کیهانی سنتزشده · پالس گذر زمان و نوسان ابدی ماورای سیاه‌چاله',
           duration: '∞ زنده',
@@ -1022,28 +1036,42 @@ export const CONTENT: Record<Locale, LocalizedContent> = {
     afterhours: {
       kicker: '09 After Hours',
       heading: 'When the terminal closes.',
-      playerTitle: 'Audio & Ambient Player (SoundCloud & Web Audio)',
+      playerTitle: 'Audio & Ambient Player (Local & Web Audio)',
       tracks: [
         {
           id: 0,
-          title: 'Tick-Tock — Hans Zimmer',
-          mood: 'Original Interstellar OST · Starts at 01:50 (Peak organ & ticking clock)',
-          duration: '08:18 (01:50+)',
-          type: 'soundcloud',
-          startTimeMs: 110000,
-          soundcloudUrl: 'https://w.soundcloud.com/player/?url=https%3A//api.soundcloud.com/tracks/soundcloud%253Atracks%253A1420290673%23t%3D1%3A50&color=%235b5bf0&auto_play=false&hide_related=true&show_comments=false&show_user=true&show_reposts=false&show_teaser=false',
+          title: 'Interstellar Main Theme — Hans Zimmer',
+          mood: 'Interstellar main theme · extended cut',
+          duration: '12:55',
+          type: 'local',
+          src: '/audio/interstellar-main-theme.m4a',
         },
         {
           id: 1,
-          title: 'Day One — Hans Zimmer',
-          mood: 'Original Interstellar OST · Piano & cosmic theme',
-          duration: '03:19',
-          type: 'soundcloud',
-          startTimeMs: 0,
-          soundcloudUrl: 'https://w.soundcloud.com/player/?url=https%3A//api.soundcloud.com/tracks/soundcloud%253Atracks%253A306470963&color=%235b5bf0&auto_play=false&hide_related=true&show_comments=false&show_user=true&show_reposts=false&show_teaser=false',
+          title: 'S.T.A.Y — Hans Zimmer',
+          mood: 'Stay theme · emotional & cosmic swell',
+          duration: '05:00',
+          type: 'local',
+          src: '/audio/stay.m4a',
         },
         {
           id: 2,
+          title: 'Odysseus — Ludwig Göransson',
+          mood: 'Short heroic pulse · tension & drive',
+          duration: '00:30',
+          type: 'local',
+          src: '/audio/odysseus.m4a',
+        },
+        {
+          id: 3,
+          title: 'The Way — Zack Hemsey',
+          mood: 'Dramatic instrumental · resolve & path',
+          duration: '07:05',
+          type: 'local',
+          src: '/audio/the-way.m4a',
+        },
+        {
+          id: 4,
           title: 'Drift — Interstellar Cosmos (Web Audio)',
           mood: 'Synthesized cosmic pipe organ · time dilation pulse & event horizon',
           duration: '∞ Live',

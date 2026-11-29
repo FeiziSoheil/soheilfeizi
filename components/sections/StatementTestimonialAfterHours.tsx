@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Image from 'next/image';
 import gsap from 'gsap';
 import { Pause, Play } from 'lucide-react';
 import { CONTENT, Locale } from '@/lib/content';
@@ -433,6 +434,36 @@ export const TestimonialSection = ClientNotesSection;
  * 09 AFTER HOURS (Dark, steps = 2 -> 200svh sticky)
  * ───────────────────────────────────────────────────────────── */
 const IDLE_BARS = [16, 28, 20, 38, 22, 32, 18, 26, 36, 20, 28, 16];
+const WAVEFORM_BAR_COUNT = 64;
+
+function formatTrackTime(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return '0:00';
+  const totalSec = Math.floor(ms / 1000);
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+/** Deterministic digital waveform peaks per track (SoundCloud-style scrubber). */
+function buildDigitalWaveform(trackId: number, count = WAVEFORM_BAR_COUNT): number[] {
+  let seed = (trackId + 1) * 2654435761;
+  const rand = () => {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    return ((seed >>> 0) % 1000) / 1000;
+  };
+  const peaks: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const t = i / Math.max(1, count - 1);
+    const envelope = Math.pow(Math.sin(Math.PI * t), 0.55);
+    const grain = 0.28 + 0.72 * rand();
+    const ripple = 0.12 * Math.sin(i * 0.47 + trackId * 1.7);
+    const notch = i % 11 === 0 ? 0.18 : 0;
+    peaks.push(Math.max(0.1, Math.min(1, envelope * grain + ripple - notch)));
+  }
+  return peaks;
+}
 
 export function AfterHoursSection({
   locale,
@@ -440,19 +471,20 @@ export function AfterHoursSection({
   activeTrack,
   onSelectTrack,
   onToggleSound,
-  onSoundCloudSlot,
 }: {
   locale: Locale;
   soundPlaying: boolean;
   activeTrack: number;
   onSelectTrack: (idx: number) => void;
   onToggleSound: () => void;
-  onSoundCloudSlot?: (el: HTMLElement | null) => void;
 }) {
   const t = CONTENT[locale];
   const p = useScrollStore((s) => s.sectionProgress.afterhours);
   const sectionRef = useRef<HTMLElement | null>(null);
   const [liveBars, setLiveBars] = useState<number[]>(IDLE_BARS);
+  const [playback, setPlayback] = useState({ currentMs: 0, durationMs: 0, seekable: false });
+  const [scrubMs, setScrubMs] = useState<number | null>(null);
+  const scrubbingRef = useRef(false);
   const [mobileTab, setMobileTab] = useState<'player' | 'hobbies'>('player');
   const userInteractedTabRef = useRef(false);
 
@@ -468,7 +500,6 @@ export function AfterHoursSection({
   }, [p, mobileTab]);
 
   useEffect(() => {
-    if (!soundPlaying) return;
     const el = sectionRef.current;
     let isVisible = true;
     const io = el
@@ -486,8 +517,13 @@ export function AfterHoursSection({
     const poll = (now: number) => {
       if (isVisible && !document.hidden && now - lastUpdate >= 85) {
         lastUpdate = now;
-        const levels = soundEngine.getLevels(12);
-        setLiveBars(levels.map((v) => Math.max(12, Math.round(v * 100))));
+        if (soundPlaying) {
+          const levels = soundEngine.getLevels(12);
+          setLiveBars(levels.map((v) => Math.max(12, Math.round(v * 100))));
+        }
+        if (!scrubbingRef.current) {
+          setPlayback(soundEngine.getPlayback());
+        }
       }
       raf = requestAnimationFrame(poll);
     };
@@ -496,10 +532,33 @@ export function AfterHoursSection({
       cancelAnimationFrame(raf);
       io?.disconnect();
     };
-  }, [soundPlaying]);
+  }, [soundPlaying, activeTrack]);
 
   const bars = soundPlaying ? liveBars : IDLE_BARS;
   const isRtl = locale === 'fa';
+  const activeTrackData = t.afterhours.tracks.find((tr) => tr.id === activeTrack);
+  const isLocalActive = soundEngine.isLocalTrack(activeTrack);
+  const displayMs = scrubMs ?? playback.currentMs;
+  const progressRatio =
+    isLocalActive && playback.durationMs > 0
+      ? Math.min(1, Math.max(0, displayMs / playback.durationMs))
+      : soundPlaying
+        ? 0.42
+        : 0;
+  const waveform = useMemo(() => buildDigitalWaveform(activeTrack), [activeTrack]);
+  const playedBarCount = Math.round(progressRatio * waveform.length);
+
+  const handleSeekPointer = useCallback(
+    (clientX: number, target: HTMLElement) => {
+      if (!isLocalActive || !playback.seekable || playback.durationMs <= 0) return;
+      const rect = target.getBoundingClientRect();
+      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / Math.max(1, rect.width)));
+      const nextMs = ratio * playback.durationMs;
+      setScrubMs(nextMs);
+      soundEngine.seek(nextMs);
+    },
+    [isLocalActive, playback.durationMs, playback.seekable]
+  );
 
   return (
     <section
@@ -565,6 +624,125 @@ export function AfterHoursSection({
                   {t.afterhours.playerTitle}
                 </p>
 
+                {/* Shared cosmic cover + timeline */}
+                <div className="mt-4 sm:mt-5 flex items-stretch gap-3 sm:gap-4">
+                  <div
+                    aria-hidden="true"
+                    className={`relative shrink-0 size-[4.5rem] sm:size-[5.5rem] md:size-24 overflow-hidden rounded-[var(--radius-md)] border border-[var(--hairline)] bg-[#070712] ${
+                      soundPlaying ? 'shadow-[0_0_24px_rgba(91,91,240,0.28)]' : ''
+                    }`}
+                  >
+                    <Image
+                      src="/audio/cover.jpg"
+                      alt=""
+                      fill
+                      sizes="96px"
+                      className="object-cover"
+                      priority={false}
+                    />
+                    {soundPlaying ? (
+                      <span className="absolute inset-0 animate-pulse bg-[radial-gradient(circle_at_50%_50%,rgba(91,91,240,0.2),transparent_62%)]" />
+                    ) : null}
+                  </div>
+
+                  <div className="min-w-0 flex-1 flex flex-col justify-center gap-1.5 sm:gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-sm font-bold truncate">
+                        {activeTrackData?.title ?? '—'}
+                      </div>
+                      <div className="text-[10px] sm:text-xs font-light opacity-55 truncate mt-0.5">
+                        {activeTrackData?.mood ?? ''}
+                      </div>
+                    </div>
+
+                    <div className="w-full" dir="ltr">
+                      <div
+                        role="slider"
+                        tabIndex={isLocalActive && playback.seekable ? 0 : -1}
+                        aria-valuemin={0}
+                        aria-valuemax={Math.max(0, Math.round(playback.durationMs))}
+                        aria-valuenow={Math.round(displayMs)}
+                        aria-label={locale === 'fa' ? 'موج پخش' : 'Waveform position'}
+                        aria-disabled={!isLocalActive || !playback.seekable}
+                        className={`relative flex h-9 sm:h-10 w-full items-center gap-px rounded-[var(--radius-sm)] select-none ${
+                          isLocalActive && playback.seekable
+                            ? 'cursor-pointer'
+                            : 'cursor-default'
+                        }`}
+                        onPointerDown={(e) => {
+                          if (!isLocalActive || !playback.seekable) return;
+                          scrubbingRef.current = true;
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                          handleSeekPointer(e.clientX, e.currentTarget);
+                        }}
+                        onPointerMove={(e) => {
+                          if (!scrubbingRef.current) return;
+                          handleSeekPointer(e.clientX, e.currentTarget);
+                        }}
+                        onPointerUp={(e) => {
+                          if (!scrubbingRef.current) return;
+                          scrubbingRef.current = false;
+                          handleSeekPointer(e.clientX, e.currentTarget);
+                          setScrubMs(null);
+                        }}
+                        onPointerCancel={() => {
+                          scrubbingRef.current = false;
+                          setScrubMs(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (!isLocalActive || !playback.seekable || playback.durationMs <= 0) return;
+                          const step = playback.durationMs * 0.05;
+                          if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+                            e.preventDefault();
+                            soundEngine.seek(Math.min(playback.durationMs, displayMs + step));
+                          } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+                            e.preventDefault();
+                            soundEngine.seek(Math.max(0, displayMs - step));
+                          }
+                        }}
+                      >
+                        {waveform.map((peak, i) => {
+                          const played = i < playedBarCount;
+                          const liveBoost =
+                            soundPlaying && played
+                              ? 1 + (bars[i % bars.length] / 100) * 0.22
+                              : 1;
+                          const heightPct = Math.max(10, Math.min(100, peak * 100 * liveBoost));
+                          return (
+                            <span
+                              key={i}
+                              aria-hidden="true"
+                              className={`min-w-0 flex-1 rounded-[1px] transition-[background-color,opacity] duration-75 ${
+                                played
+                                  ? 'bg-[#5B5BF0]'
+                                  : !isLocalActive && soundPlaying
+                                    ? 'bg-[#5B5BF0]/35 animate-pulse'
+                                    : 'bg-white/18'
+                              }`}
+                              style={{
+                                height: `${heightPct}%`,
+                                opacity: played ? 0.95 : 0.55,
+                              }}
+                            />
+                          );
+                        })}
+                      </div>
+                      <div className="mt-1 flex items-center justify-between font-mono text-[9.5px] sm:text-[10px] opacity-55">
+                        <span>
+                          {isLocalActive ? formatTrackTime(displayMs) : soundPlaying ? '∞' : '0:00'}
+                        </span>
+                        <span>
+                          {isLocalActive
+                            ? playback.durationMs > 0
+                              ? formatTrackTime(playback.durationMs)
+                              : activeTrackData?.duration ?? '—'
+                            : '∞'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
                 {/* Frequency Bars */}
                 <div
                   aria-hidden="true"
@@ -623,7 +801,11 @@ export function AfterHoursSection({
                                 {track.title}
                               </span>
                               <span className="font-mono text-[8.5px] sm:text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded-full border border-[var(--hairline)] opacity-60 shrink-0">
-                                {track.type === 'soundcloud' ? 'SoundCloud' : 'Web Audio'}
+                                {track.type === 'local'
+                                  ? locale === 'fa'
+                                    ? 'لوکال'
+                                    : 'Local'
+                                  : 'Web Audio'}
                               </span>
                             </div>
                             <div className="text-[10px] sm:text-xs font-light opacity-60 truncate mt-0.5">
@@ -639,19 +821,6 @@ export function AfterHoursSection({
                   })}
                 </div>
 
-                {/* SoundCloud iframe is owned by SoundCloudPlayerHost; this slot receives the portal */}
-                {(() => {
-                  const activeTrackData = t.afterhours.tracks.find((tr) => tr.id === activeTrack);
-                  const isSoundCloud = activeTrackData?.type === 'soundcloud';
-                  return (
-                    <div
-                      ref={(el) => onSoundCloudSlot?.(el)}
-                      className={`mt-3 sm:mt-4 overflow-hidden rounded-[var(--radius-md)] border border-[var(--hairline)] bg-black/40 transition-all duration-300 ${
-                        isSoundCloud ? 'block' : 'hidden'
-                      }`}
-                    />
-                  );
-                })()}
               </div>
             </div>
 
